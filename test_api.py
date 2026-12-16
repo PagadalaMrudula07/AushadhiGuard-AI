@@ -256,6 +256,43 @@ class InventoryApiTests(unittest.TestCase):
         self.assertEqual(batches, 0)
         self.assertEqual(legacy_approval, 1)
 
+    def test_sql_schema_creates_current_database_tables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = Path(directory) / "schema.db"
+            connection = sqlite3.connect(db_path)
+            schema = Path(__file__).with_name("schema.sql").read_text(
+                encoding="utf-8"
+            )
+            connection.executescript(schema)
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            purchase_columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(purchase_requests)"
+                )
+            }
+            foreign_keys_enabled = connection.execute(
+                "PRAGMA foreign_keys"
+            ).fetchone()[0]
+            connection.close()
+
+        self.assertTrue(
+            {
+                "medicines",
+                "pharmacists",
+                "purchase_requests",
+                "medicine_batches",
+                "purchase_receipts",
+            }.issubset(tables)
+        )
+        self.assertIn("legacy_approval", purchase_columns)
+        self.assertEqual(foreign_keys_enabled, 1)
+
     def test_legacy_approved_request_cannot_be_received_again(self):
         with TestClient(app) as client:
             client.post(
