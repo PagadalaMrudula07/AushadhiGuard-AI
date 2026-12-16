@@ -26,21 +26,52 @@ medicines = [
 ]
 
 
+def calculate_inventory(medicine):
+    record = dict(medicine)
+    record["medicine"] = record["name"]
+    record["reorder_point"] = (
+        record["daily_usage"] * record["lead_time"]
+    )
+    record.setdefault("usable_stock", record["stock"])
+    record["low_stock"] = record["usable_stock"] <= record["reorder_point"]
+    record["provisional_reorder_quantity"] = max(
+        0,
+        record["reorder_point"] - record["usable_stock"],
+    )
+    record["status"] = "LOW STOCK" if record["low_stock"] else "SUFFICIENT"
+    return record
+
+
 def check_inventory():
     alerts = []
 
     for medicine in medicines:
-        reorder_point = (
-            medicine["daily_usage"] *
-            medicine["lead_time"]
-        )
+        missing_fields = {"name", "stock", "daily_usage", "lead_time"} - medicine.keys()
+        if missing_fields:
+            raise ValueError(f"Invalid medicine record: missing {sorted(missing_fields)}")
+        for field in ("stock", "daily_usage", "lead_time"):
+            value = medicine[field]
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or value < 0
+            ):
+                raise ValueError(
+                    f"Invalid numeric values for medicine {medicine.get('name', 'Unknown')}"
+                )
+        if not isinstance(medicine["name"], str) or not medicine["name"].strip():
+            raise ValueError("Medicine name must be a non-empty string")
 
-        if medicine["stock"] <= reorder_point:
+        record = calculate_inventory(medicine)
+        if record["low_stock"]:
             alerts.append({
-                "medicine": medicine["name"],
+                "medicine": record["name"],
                 "current_stock": medicine["stock"],
-                "reorder_point": reorder_point,
-                "status": "LOW STOCK"
+                "reorder_point": record["reorder_point"],
+                "provisional_reorder_quantity": record[
+                    "provisional_reorder_quantity"
+                ],
+                "status": record["status"],
             })
 
     return alerts
