@@ -1,4 +1,3 @@
-import sqlite3
 import base64
 import hashlib
 import hmac
@@ -16,6 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 load_dotenv()
 
 from database import (
+    INTEGRITY_ERRORS,
     get_connection,
     initialize_database,
     serialize_medicine,
@@ -117,6 +117,10 @@ SESSION_SECRET = os.getenv(
     "AUSHADHIGUARD_SESSION_SECRET",
     "change-this-session-secret-in-production",
 )
+if os.getenv("DATABASE_URL") and not os.getenv("AUSHADHIGUARD_SESSION_SECRET"):
+    raise RuntimeError(
+        "Set AUSHADHIGUARD_SESSION_SECRET when using PostgreSQL"
+    )
 
 
 def verify_password(password, salt, password_hash):
@@ -179,12 +183,17 @@ def inventory_record(row, batches=()):
     today = date.today()
     parsed_batches = []
     for batch in batches:
-        expiry = date.fromisoformat(batch["expiry_date"])
+        expiry_value = batch["expiry_date"]
+        expiry = (
+            expiry_value
+            if isinstance(expiry_value, date)
+            else date.fromisoformat(str(expiry_value))
+        )
         parsed_batches.append({
             "id": batch["id"],
             "batch_number": batch["batch_number"],
             "quantity": batch["quantity"],
-            "expiry_date": batch["expiry_date"],
+            "expiry_date": expiry.isoformat(),
             "received_at": batch["received_at"],
             "received_by": batch["received_by"],
             "expired": expiry < today,
@@ -194,14 +203,12 @@ def inventory_record(row, batches=()):
     expired_stock = sum(
         batch["quantity"]
         for batch in parsed_batches
-        if date.fromisoformat(batch["expiry_date"]) < today
+        if batch["expired"]
     )
     expiring_soon_stock = sum(
         batch["quantity"]
         for batch in parsed_batches
-        if today
-        <= date.fromisoformat(batch["expiry_date"])
-        <= today + timedelta(days=30)
+        if batch["expiring_soon"]
     )
     expiry_dates = [
         batch["expiry_date"]
@@ -1075,7 +1082,7 @@ def health():
 
 
 @app.post("/auth/login")
-def login(payload: LoginInput, response: Response):
+def login(payload: LoginInput, response: Response, request: Request):
     connection = get_connection()
     try:
         row = connection.execute(
@@ -1103,6 +1110,12 @@ def login(payload: LoginInput, response: Response):
         key=SESSION_COOKIE,
         value=create_session(row["username"]),
         httponly=True,
+        secure=(
+            request.url.scheme == "https"
+            or request.headers.get(
+                "x-forwarded-proto", ""
+            ).split(",", 1)[0].strip().lower() == "https"
+        ),
         samesite="strict",
         max_age=SESSION_SECONDS,
     )
@@ -1190,11 +1203,13 @@ def create_purchase_request(
                 medicine_id, quantity, status, requested_by
             )
             VALUES (?, ?, 'PENDING', ?)
+            RETURNING id
             """,
             (payload.medicine_id, payload.quantity, username),
         )
+        request_id = cursor.fetchone()["id"]
         connection.commit()
-        row = get_purchase_request(connection, cursor.lastrowid)
+        row = get_purchase_request(connection, request_id)
         return serialize_purchase(row)
     finally:
         connection.close()
@@ -1232,7 +1247,7 @@ def create_purchase_experience(
     connection = get_connection()
     try:
         medicine = connection.execute(
-            "SELECT name FROM medicines WHERE name = ? COLLATE NOCASE",
+            "SELECT name FROM medicines WHERE LOWER(name) = LOWER(?)",
             (payload.medicine,),
         ).fetchone()
         if medicine is None:
@@ -1265,7 +1280,7 @@ def get_purchase_experiences(
         connection = get_connection()
         try:
             exists = connection.execute(
-                "SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE",
+                "SELECT 1 FROM medicines WHERE LOWER(name) = LOWER(?)",
                 (medicine,),
             ).fetchone()
             if exists is None:
@@ -1305,17 +1320,22 @@ def approve_purchase_request(
                 detail=f"Purchase request is already {row['status']}",
             )
 
-        connection.execute(
+        decision = connection.execute(
             """
             UPDATE purchase_requests
             SET status = 'APPROVED',
                 decision_by = ?,
                 decision_note = ?,
                 decided_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            WHERE id = ? AND status = 'PENDING'
             """,
             (username, payload.note.strip(), request_id),
         )
+        if decision.rowcount == 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Purchase request was already decided",
+            )
         connection.commit()
         updated = get_purchase_request(connection, request_id)
         return serialize_purchase(updated)
@@ -1332,6 +1352,11 @@ def receive_purchase_request(
     connection = get_connection()
     try:
         connection.execute("BEGIN IMMEDIATE")
+        if getattr(connection, "is_postgres", False):
+            connection.execute(
+                "SELECT id FROM purchase_requests WHERE id = ? FOR UPDATE",
+                (request_id,),
+            ).fetchone()
         purchase = get_purchase_request(connection, request_id)
         if purchase is None:
             raise HTTPException(status_code=404, detail="Purchase request not found")
@@ -1360,7 +1385,13 @@ def receive_purchase_request(
             (purchase["medicine_id"], payload.batch_number),
         ).fetchone()
         expiry = payload.expiry_date.isoformat()
-        if existing_batch and existing_batch["expiry_date"] != expiry:
+        existing_expiry = (
+            existing_batch["expiry_date"].isoformat()
+            if existing_batch
+            and isinstance(existing_batch["expiry_date"], date)
+            else existing_batch["expiry_date"] if existing_batch else None
+        )
+        if existing_batch and existing_expiry != expiry:
             raise HTTPException(
                 status_code=409,
                 detail="This batch number is already recorded with a different expiry date",
@@ -1383,16 +1414,19 @@ def receive_purchase_request(
                     medicine_id, batch_number, quantity, expiry_date, received_by
                 )
                 VALUES (?, ?, ?, ?, ?)
+                RETURNING id
                 """,
                 (
                     purchase["medicine_id"],
                     payload.batch_number,
                     payload.quantity,
-                    expiry,
+                    payload.expiry_date
+                    if getattr(connection, "is_postgres", False)
+                    else expiry,
                     username,
                 ),
             )
-            batch_id = cursor.lastrowid
+            batch_id = cursor.fetchone()["id"]
 
         connection.execute(
             """
@@ -1409,7 +1443,7 @@ def receive_purchase_request(
         )
         connection.commit()
         return serialize_purchase(get_purchase_request(connection, request_id))
-    except sqlite3.IntegrityError as error:
+    except INTEGRITY_ERRORS as error:
         connection.rollback()
         raise HTTPException(
             status_code=409,
@@ -1439,17 +1473,22 @@ def reject_purchase_request(
                 detail=f"Purchase request is already {row['status']}",
             )
 
-        connection.execute(
+        decision = connection.execute(
             """
             UPDATE purchase_requests
             SET status = 'REJECTED',
                 decision_by = ?,
                 decision_note = ?,
                 decided_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            WHERE id = ? AND status = 'PENDING'
             """,
             (username, payload.note.strip(), request_id),
         )
+        if decision.rowcount == 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Purchase request was already decided",
+            )
         connection.commit()
         updated = get_purchase_request(connection, request_id)
         return serialize_purchase(updated)
@@ -1577,6 +1616,7 @@ def create_inventory_medicine(
             """
             INSERT INTO medicines (name, stock, daily_usage, lead_time)
             VALUES (?, ?, ?, ?)
+            RETURNING id
             """,
             (
                 payload.name,
@@ -1585,13 +1625,14 @@ def create_inventory_medicine(
                 payload.lead_time,
             ),
         )
+        medicine_id = cursor.fetchone()["id"]
         connection.commit()
         row = connection.execute(
             "SELECT * FROM medicines WHERE id = ?",
-            (cursor.lastrowid,),
+            (medicine_id,),
         ).fetchone()
         return inventory_record(row)
-    except sqlite3.IntegrityError as error:
+    except INTEGRITY_ERRORS as error:
         raise HTTPException(
             status_code=409,
             detail="A medicine with this name already exists",
@@ -1625,12 +1666,12 @@ def update_inventory_medicine(
         if "stock" in updates:
             tracked_stock = connection.execute(
                 """
-                SELECT COALESCE(SUM(quantity), 0)
+                SELECT COALESCE(SUM(quantity), 0) AS tracked_stock
                 FROM medicine_batches
                 WHERE medicine_id = ?
                 """,
                 (medicine_id,),
-            ).fetchone()[0]
+            ).fetchone()["tracked_stock"]
             if updates["stock"] < tracked_stock:
                 raise HTTPException(
                     status_code=409,
@@ -1653,7 +1694,7 @@ def update_inventory_medicine(
             (medicine_id,),
         ).fetchall()
         return inventory_record(row, batches)
-    except sqlite3.IntegrityError as error:
+    except INTEGRITY_ERRORS as error:
         raise HTTPException(
             status_code=409,
             detail="A medicine with this name already exists",
@@ -1678,12 +1719,12 @@ def replace_inventory_medicine(
             raise HTTPException(status_code=404, detail="Medicine not found")
         tracked_stock = connection.execute(
             """
-            SELECT COALESCE(SUM(quantity), 0)
+            SELECT COALESCE(SUM(quantity), 0) AS tracked_stock
             FROM medicine_batches
             WHERE medicine_id = ?
             """,
             (medicine_id,),
-        ).fetchone()[0]
+        ).fetchone()["tracked_stock"]
         if payload.stock < tracked_stock:
             raise HTTPException(
                 status_code=409,
@@ -1714,7 +1755,7 @@ def replace_inventory_medicine(
             (medicine_id,),
         ).fetchall()
         return inventory_record(row, batches)
-    except sqlite3.IntegrityError as error:
+    except INTEGRITY_ERRORS as error:
         raise HTTPException(
             status_code=409,
             detail="A medicine with this name already exists",
@@ -1735,9 +1776,10 @@ def delete_inventory_medicine(
             SELECT
                 (SELECT COUNT(*) FROM medicine_batches WHERE medicine_id = ?) +
                 (SELECT COUNT(*) FROM purchase_requests WHERE medicine_id = ?)
+                AS linked_records
             """,
             (medicine_id, medicine_id),
-        ).fetchone()[0]
+        ).fetchone()["linked_records"]
         if linked_records:
             raise HTTPException(
                 status_code=409,
