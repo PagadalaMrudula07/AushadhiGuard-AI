@@ -1,0 +1,17 @@
+flowchart LR
+    Inventory["Same synthetic inventory snapshot<br/>SyntheticTablet: stock 2<br/>daily usage 3; lead time 2<br/>reorder point 6; quantity 4"]
+    Baseline["Baseline path<br/>compare_agent.analyze_inventory()<br/>inventory and low-stock alerts"]
+    Recall["Fake Hindsight recall<br/>synthetic prior outcome"]
+    Augmented["Memory-aware path<br/>same inventory + recalled context"]
+    GroqA["Fake Groq call A"]
+    GroqB["Fake Groq call B"]
+    BaselineResult["Baseline advisory output"]
+    AugmentedResult["Memory-context advisory output"]
+    Guard["Quantity remains inventory-derived<br/>no order is placed"]
+
+    Inventory --> Baseline --> GroqA --> BaselineResult
+    Inventory --> Recall --> Augmented
+    Inventory --> Augmented
+    Augmented --> GroqB --> AugmentedResult
+    BaselineResult --> Guard
+    AugmentedResult --> Guard

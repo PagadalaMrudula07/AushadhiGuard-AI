@@ -1,0 +1,23 @@
+flowchart TD
+    Start["Pharmacist reviews advisory recommendation"]
+    Create["Pharmacist creates purchase request"]
+    Pending["PENDING<br/>stock unchanged"]
+    Decision{"Pharmacist decision"}
+    Rejected["REJECTED<br/>stock unchanged"]
+    Approved["APPROVED<br/>stock unchanged"]
+    Receipt["Submit batch number, quantity,<br/>and expiry date"]
+    Validate{"Approved request;<br/>valid future expiry;<br/>quantity within remaining amount;<br/>batch expiry consistent?"}
+    Invalid["Reject receipt<br/>stock unchanged"]
+    Record["Record batch and receipt"]
+    Update["Increase medicine stock<br/>by received quantity"]
+    Partial{"Request fully received?"}
+    PartialStatus["PARTIALLY RECEIVED"]
+    Received["RECEIVED"]
+
+    Start --> Create --> Pending --> Decision
+    Decision -->|"reject"| Rejected
+    Decision -->|"approve"| Approved --> Receipt --> Validate
+    Validate -->|"no"| Invalid --> Receipt
+    Validate -->|"yes"| Record --> Update --> Partial
+    Partial -->|"no"| PartialStatus --> Receipt
+    Partial -->|"yes"| Received

@@ -4,7 +4,7 @@ import auto_agent
 
 
 class AutoAgentTests(unittest.TestCase):
-    def test_cycle_uses_database_snapshot_memories_and_gemini(self):
+    def test_cycle_uses_database_snapshot_memories_and_groq(self):
         snapshot = [
             {
                 "name": "Paracetamol",

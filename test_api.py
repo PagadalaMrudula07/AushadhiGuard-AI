@@ -444,7 +444,7 @@ class InventoryApiTests(unittest.TestCase):
                 ),
             ) as generate, patch.dict(
                 os.environ,
-                {"GEMINI_API_KEY": "test-key"},
+                {"GROQ_API_KEY": "test-key"},
             ):
                 response = client.post("/recommendations")
             stock_after = {
@@ -463,7 +463,7 @@ class InventoryApiTests(unittest.TestCase):
         recall.assert_called_once()
         generate.assert_called_once()
 
-    def test_recommendations_fail_fast_when_gemini_is_not_configured(self):
+    def test_recommendations_fail_fast_when_groq_is_not_configured(self):
         with TestClient(app) as client:
             client.post(
                 "/auth/login",
@@ -475,7 +475,7 @@ class InventoryApiTests(unittest.TestCase):
                     ),
                 },
             )
-            with patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
+            with patch.dict(os.environ, {"GROQ_API_KEY": ""}):
                 with patch("app.recall_purchase_experiences") as recall:
                     response = client.post("/recommendations")
 
