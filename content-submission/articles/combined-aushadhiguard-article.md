@@ -38,6 +38,10 @@ Batch handling adds expiry awareness before the calculation. `app.py` totals tra
 
 *Figure 2. Captured from a disposable local database seeded with synthetic inventory.*
 
+![Synthetic expiry-aware inventory table showing batch and usable-stock details](../screenshots/expiry-aware-inventory-synthetic.png)
+
+*Figure 3. Batch and expiry values come from the disposable local database, not real pharmacy inventory.*
+
 The schemas add constraints around non-negative stock, positive request quantities, foreign keys, and medicine/batch uniqueness. On Vercel, the deployment notes recommend PostgreSQL because serverless local storage is not durable. PostgreSQL support and migration code are present in the repository, but no live PostgreSQL connection or production deployment was verified for this publication.
 
 The application also has a command-line monitor path. `auto_agent.py` loads inventory, computes alerts, and runs once by default; an opt-in watch mode uses a five-minute default interval. Its `run_agent_cycle()` returns before making provider calls when no items are low. With alerts, it recalls history and requests Groq advice, but still reports that no orders were placed. This is a separate application path, not a deployed background service.
@@ -109,9 +113,13 @@ The explicit Hindsight operations implemented in the reviewed source are `retain
 
 The adapter reads `HINDSIGHT_BANK_ID` when its module is imported; it reads `HINDSIGHT_API_URL` and `HINDSIGHT_API_KEY` when it creates a client. It checks for a missing or placeholder key before importing the SDK. Missing configuration or a missing client dependency becomes an explicit HTTP 503, and an upstream retain or recall exception becomes HTTP 502. Clients are closed in `finally` blocks. The API does not also save a duplicate purchase-experience row in the relational database.
 
+![Hindsight retain and recall workflow](../diagrams/rendered/memory-workflow.png)
+
+*Figure 4. Source-derived workflow from a pharmacist-reported outcome to later advisory context; no live retain is represented.*
+
 ![Synthetic pharmacy purchase-experience form](../screenshots/purchase-experience-entry-synthetic.png)
 
-*Figure 3. This is a local synthetic fixture; the form was not submitted and no live Hindsight retain is represented.*
+*Figure 5. This is a local synthetic fixture; the form was not submitted and no live Hindsight retain is represented.*
 
 ## Groq receives the snapshot and retrieved context
 
@@ -140,7 +148,11 @@ The two prompts differ in context, not in the inventory algorithm. A synthetic c
 
 ![Synthetic, mocked before-and-after prompt comparison](../screenshots/memory-comparison-synthetic-mocked-groq.png)
 
-*Figure 4. Synthetic inventory, fake Hindsight recall, and stubbed Groq generation; only prompt context changes.*
+*Figure 6. Synthetic inventory, fake Hindsight recall, and stubbed Groq generation; only prompt context changes.*
+
+![Source-derived comparison of memory-free and memory-augmented agent prompts](../diagrams/rendered/agent-comparison.png)
+
+*Figure 7. Both paths use the same inventory snapshot; the second prompt adds recalled context without changing the inventory calculation.*
 
 The web recommendation route calls Hindsight before Groq. A missing Hindsight configuration or an upstream recall failure is surfaced as an error rather than silently retried without memory. A successful recall that returns no usable text is a different case: Groq can be called with an empty memory list. The one-shot/optional watch-mode monitor in `auto_agent.py` has a different boundary: if there are no low-stock alerts, it returns without recalling or generating.
 
@@ -174,11 +186,19 @@ The state-transition protections cover more than the happy path. A receipt must 
 
 ![Synthetic pharmacist approval interface](../screenshots/pharmacist-approval-interface-synthetic.png)
 
-*Figure 5. Synthetic local request state; approval is separate from receipt and does not itself increase stock.*
+*Figure 8. Synthetic local request state; approval is separate from receipt and does not itself increase stock.*
+
+![Synthetic purchase request workflow in the local application](../screenshots/purchase-request-workflow-synthetic.png)
+
+*Figure 9. This request is synthetic demo data and did not interact with a supplier.*
 
 ![Purchase-request approval and receipt workflow](../diagrams/rendered/purchase-workflow.png)
 
-*Figure 6. The receipt transaction—not the AI recommendation—updates inventory.*
+*Figure 10. The receipt transaction—not the AI recommendation—updates inventory.*
+
+![Partially received synthetic purchase request after a local batch receipt](../screenshots/purchase-receipt-partial-synthetic.png)
+
+*Figure 11. This partial receipt is a local QA state; no supplier or real purchase order was involved.*
 
 ## Reliability, tests, and limits
 
@@ -188,7 +208,11 @@ The suite's test modules cover API behavior, the monitor, Groq adapter, Hindsigh
 
 ![Post-migration automated test result](../screenshots/automated-tests-23-passed-groq.png)
 
-*Figure 7. Captured test output showing 23 passed, 0 failed, and 0 skipped; provider interactions in tests are mocked.*
+*Figure 12. Captured test output showing 23 passed, 0 failed, and 0 skipped; provider interactions in tests are mocked.*
+
+![Mock-based no-alert monitor test passing without external AI provider calls](../screenshots/monitor-no-alert-mocked-test.png)
+
+*Figure 13. Injected test functions fail if called, verifying that the no-alert branch makes no provider request.*
 
 An empty memory result and a failed service call should not be conflated. The adapter can return an empty list after a successful response with no non-empty text. Missing configuration produces an explicit 503, and upstream provider failures map to gateway errors. Clients are closed in `finally` blocks. The recommendation endpoint does not claim success if Hindsight recall failed.
 
@@ -208,4 +232,4 @@ The reviewer's setup instructions and detailed verification boundaries are in th
 
 This project has taught me to keep operational facts distinct from narrative memory, state assumptions in deterministic calculations, validate inputs before provider calls, and treat retrieved text as evidence rather than instruction. Most importantly, the action that changes inventory remains a separate authenticated workflow with pharmacist approval and a recorded receipt.
 
-For further reading, see the [Hindsight source repository](https://github.com/vectorize-io/hindsight), [Hindsight documentation](https://hindsight.vectorize.io/), and Vectorize's explanation of [agent memory](https://vectorize.io/what-is-agent-memory). I also want to acknowledge Code.in for the opportunity to share this practical engineering work.
+For further reading, see the [Hindsight source repository](https://github.com/vectorize-io/hindsight), [Hindsight documentation](https://hindsight.vectorize.io/), and Vectorize's explanation of [agent memory](https://vectorize.io/what-is-agent-memory). I acknowledge Hindsight and its maintainers for the open-source project and documentation that informed this integration, and Code.in for the opportunity to share this practical engineering work.
