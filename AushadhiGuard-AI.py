@@ -1,15 +1,10 @@
 import os
 from dotenv import load_dotenv
-from google import genai
 from hindsight_client import Hindsight
 from inventory import medicines, check_inventory
+from groq_recommendations import generate_text
 
 load_dotenv()
-
-# Connect Gemini
-gemini = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
 
 # Connect Hindsight
 memory = Hindsight(
@@ -96,16 +91,13 @@ IMPORTANT RULES:
 
 # Step 4: Generate memory-aware recommendations
 try:
-    response = gemini.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt
-    )
+    recommendation, model = generate_text(prompt)
 
-    print("\nMEMORY-AWARE AI RECOMMENDATIONS:\n")
-    print(response.text)
+    print(f"\nMEMORY-AWARE GROQ RECOMMENDATIONS ({model}):\n")
+    print(recommendation)
 
 except Exception as error:
-    print("Gemini analysis failed:", error)
+    print("Groq analysis failed:", error)
     # Close the Hindsight connection
 try:
     memory.close()

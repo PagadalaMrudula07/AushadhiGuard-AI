@@ -4,18 +4,19 @@ import os
 from fastapi import HTTPException, status
 
 
-DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+PLACEHOLDER_KEYS = {
+    "your_groq_api_key",
+    "paste_your_groq_api_key_here",
+}
 
 
-def ensure_gemini_configured():
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key or api_key.strip().lower() in {
-        "your_gemini_api_key",
-        "paste_your_gemini_api_key_here",
-    }:
+def ensure_groq_configured():
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key or api_key.strip().lower() in PLACEHOLDER_KEYS:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Gemini is not configured; set GEMINI_API_KEY.",
+            detail="Groq is not configured; set GROQ_API_KEY.",
         )
     return api_key
 
@@ -50,6 +51,48 @@ Safety requirements:
 """
 
 
+def generate_text(prompt, api_key=None, model=None, client_factory=None):
+    api_key = api_key if api_key is not None else ensure_groq_configured()
+    if not api_key or api_key.strip().lower() in PLACEHOLDER_KEYS:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Groq is not configured; set GROQ_API_KEY.",
+        )
+
+    selected_model = model or os.getenv("GROQ_MODEL", DEFAULT_MODEL)
+    if client_factory is None:
+        try:
+            from groq import Groq
+        except ImportError as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Groq client dependency is not installed.",
+            ) from error
+        client_factory = Groq
+
+    client = client_factory(api_key=api_key)
+    try:
+        response = client.chat.completions.create(
+            model=selected_model,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        choices = getattr(response, "choices", None)
+        message = getattr(choices[0], "message", None) if choices else None
+        recommendation = getattr(message, "content", None)
+        if not isinstance(recommendation, str) or not recommendation.strip():
+            raise RuntimeError("Groq returned an empty recommendation")
+        return recommendation.strip(), selected_model
+    except Exception as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Groq could not generate an inventory recommendation.",
+        ) from error
+    finally:
+        close = getattr(client, "close", None)
+        if close is not None:
+            close()
+
+
 def generate_recommendation(
     inventory,
     memories,
@@ -57,43 +100,9 @@ def generate_recommendation(
     model=None,
     client_factory=None,
 ):
-    api_key = api_key if api_key is not None else ensure_gemini_configured()
-    if not api_key or api_key.strip().lower() in {
-        "your_gemini_api_key",
-        "paste_your_gemini_api_key_here",
-    }:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Gemini is not configured; set GEMINI_API_KEY.",
-        )
-
-    selected_model = model or os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
-    if client_factory is None:
-        try:
-            from google import genai
-        except ImportError as error:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Gemini client dependency is not installed.",
-            ) from error
-        client_factory = genai.Client
-
-    client = client_factory(api_key=api_key)
-    try:
-        response = client.models.generate_content(
-            model=selected_model,
-            contents=build_prompt(inventory, memories),
-        )
-        recommendation = getattr(response, "text", None)
-        if not recommendation or not recommendation.strip():
-            raise RuntimeError("Gemini returned an empty recommendation")
-        return recommendation.strip(), selected_model
-    except Exception as error:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Gemini could not generate an inventory recommendation.",
-        ) from error
-    finally:
-        close = getattr(client, "close", None)
-        if close is not None:
-            close()
+    return generate_text(
+        build_prompt(inventory, memories),
+        api_key=api_key,
+        model=model,
+        client_factory=client_factory,
+    )

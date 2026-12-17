@@ -33,7 +33,7 @@ app creates its PostgreSQL schema and seeds the default medicines.
      locally with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
    - `PHARMACIST_PASSWORD`: required when starting with a new, empty database.
      Existing pharmacist hashes are copied by the migration script.
-   - `GEMINI_API_KEY` and `HINDSIGHT_API_KEY`: optional; needed for their
+   - `GROQ_API_KEY` and `HINDSIGHT_API_KEY`: optional; needed for their
      respective AI features.
 3. Deploy from Vercel. Use the generated `*.vercel.app` URL and verify
    `/health` returns `{"status":"ok"}`.

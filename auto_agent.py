@@ -15,7 +15,7 @@ from database import (
     initialize_database,
     serialize_medicine,
 )
-from gemini_recommendations import generate_recommendation
+from groq_recommendations import generate_recommendation
 from hindsight_integration import recall_purchase_experiences
 from inventory import calculate_inventory
 
@@ -94,7 +94,7 @@ def run_agent_cycle(
 
     if verbose:
         print(f"\nRetrieved {len(memories)} relevant Hindsight memory item(s).")
-        print(f"\nGemini recommendation ({model}):")
+        print(f"\nGroq recommendation ({model}):")
         print(recommendation)
         print("\nNo order was placed. Any purchase requires pharmacist approval.")
 

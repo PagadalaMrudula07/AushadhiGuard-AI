@@ -1,17 +1,12 @@
 import os
 from dotenv import load_dotenv
-from google import genai
 from hindsight_client import Hindsight
 from inventory import medicines, check_inventory
+from groq_recommendations import generate_text
 
 load_dotenv()
 
 BANK_ID = "aushadhiguard-pharmacy"
-MODEL = "gemini-3.5-flash-lite"
-
-gemini = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
 
 memory = Hindsight(
     base_url=os.getenv(
@@ -74,12 +69,8 @@ unless a justified calculation supports that change.
 Distinguish historical outcomes from current stock.
 """
 
-    response = gemini.models.generate_content(
-        model=MODEL,
-        contents=prompt
-    )
-
-    return response.text
+    recommendation, _model = generate_text(prompt)
+    return recommendation
 
 
 try:

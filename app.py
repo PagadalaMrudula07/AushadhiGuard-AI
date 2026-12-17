@@ -25,8 +25,8 @@ from hindsight_integration import (
     record_purchase_experience,
 )
 from inventory import calculate_inventory
-from gemini_recommendations import (
-    ensure_gemini_configured,
+from groq_recommendations import (
+    ensure_groq_configured,
     generate_recommendation,
 )
 
@@ -654,7 +654,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     <article class="card memory-panel" id="ai-panel" hidden>
       <div class="panel-header">
         <h2>AI inventory recommendations</h2>
-        <button type="button" id="generate-recommendations">Generate with Gemini</button>
+        <button type="button" id="generate-recommendations">Generate with Groq</button>
       </div>
       <p class="card-label">AI output is advisory only. It cannot create or approve an order; a pharmacist must use the separate purchase-request workflow.</p>
       <div class="message" id="recommendation-status"></div>
@@ -1519,7 +1519,7 @@ def inventory_alerts():
 def inventory_recommendations(
     username: str = Depends(require_pharmacist),
 ):
-    ensure_gemini_configured()
+    ensure_groq_configured()
     connection = get_connection()
     try:
         inventory = load_inventory_records(connection)

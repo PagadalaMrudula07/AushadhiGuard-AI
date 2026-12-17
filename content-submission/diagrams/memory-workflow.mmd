@@ -1,0 +1,21 @@
+flowchart TD
+    Pharmacist["Authenticated pharmacist"]
+    Input["POST /purchase-experiences<br/>validated medicine, quantity, outcome"]
+    Exists["Confirm medicine exists<br/>in relational inventory"]
+    Adapter["record_purchase_experience()"]
+    Retain["Hindsight client.retain()<br/>purchase-experience tags"]
+    Saved["Return recorded status"]
+    RecallRequest["GET /purchase-experiences<br/>or POST /recommendations"]
+    Query["Build natural-language<br/>purchase history query"]
+    Recall["Hindsight client.recall()<br/>pharmacy-purchase tag<br/>max_tokens = 1200"]
+    Clean["Keep nonblank result text"]
+    Prompt["Groq prompt<br/>memory is untrusted reference data"]
+    Output["Advisory response<br/>pharmacist review required"]
+    Error["Missing configuration: 503<br/>provider failure: 502"]
+
+    Pharmacist --> Input --> Exists --> Adapter --> Retain --> Saved
+    Pharmacist --> RecallRequest --> Query --> Recall --> Clean --> Prompt --> Output
+    Retain -. "configuration or upstream error" .-> Error
+    Recall -. "configuration or upstream error" .-> Error
+
+    %% The repository has no direct reflect() operation.

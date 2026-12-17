@@ -1,0 +1,23 @@
+flowchart LR
+    Pharmacist["Pharmacist"]
+    Browser["Browser dashboard<br/>HTML and JSON"]
+    API["FastAPI<br/>authentication and validation"]
+    Inventory["inventory.py<br/>deterministic stock checks"]
+    Database[("SQLite default or PostgreSQL adapter<br/>inventory, requests, batches, receipts")]
+    Hindsight["Hindsight<br/>pharmacist-reported purchase history"]
+    Groq["Groq<br/>advisory text generation"]
+    Approval["Pharmacist review<br/>create and approve request"]
+    Receipt["Validated batch receipt<br/>expiry and quantity checks"]
+
+    Pharmacist --> Browser --> API
+    API --> Inventory
+    API <--> Database
+    Inventory --> API
+    API -->|"retain / recall"| Hindsight
+    Hindsight -->|"recalled context"| API
+    API -->|"inventory + untrusted memory context"| Groq
+    Groq -->|"recommendation; no order"| API
+    API -->|"decision support"| Pharmacist
+    Pharmacist -->|"separate purchase action"| Approval
+    Approval --> Receipt
+    Receipt -->|"stock updates only on receipt"| Database
